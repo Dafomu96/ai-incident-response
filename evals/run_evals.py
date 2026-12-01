@@ -50,6 +50,7 @@ def run_single_eval(graph, incident_data: dict, verbose: bool = True) -> dict:
         result = graph.invoke(
             {
                 "alert": alert,
+                "evidence": incident_data.get("evidence"),
                 "diagnosis_attempts": 0,
                 "resolved": False,
                 "messages": [],
@@ -106,6 +107,9 @@ def print_summary(all_metrics: list[dict], elapsed_total: float) -> None:
     print(f"Top-1 diagnostic accuracy: {agg.get('top1_accuracy', 0):.0%}")
     print(f"Top-3 diagnostic accuracy: {agg.get('top3_accuracy', 0):.0%}")
     print(f"Avg keyword score:         {agg.get('avg_keyword_score', 0):.0%}")
+    print(f"Strict (literal keywords): top-1 {agg.get('top1_accuracy_strict', 0):.0%}, "
+          f"top-3 {agg.get('top3_accuracy_strict', 0):.0%}, "
+          f"keyword {agg.get('avg_keyword_score_strict', 0):.0%}")
     print(f"\n--- System ---")
     print(f"Avg confidence:            {agg.get('avg_confidence', 0):.0%}")
     print(f"HITL trigger rate:         {agg.get('hitl_rate', 0):.0%}")

@@ -35,7 +35,20 @@ def data_collector_node(state: IncidentState) -> dict:
     """
     Usa get_event_loop para ser compatible tanto con FastAPI (loop existente)
     como con ejecución directa desde script.
+
+    Si el estado trae `evidence` (dataset de evaluación), se usa esa evidencia
+    fija del incidente en lugar de llamar a las tools. Así cada incidente de
+    prueba recibe sus propios logs, métricas, commits y estado de pods.
     """
+    evidence = state.get("evidence")
+    if evidence:
+        return {
+            "collected_logs": evidence.get("logs", ""),
+            "collected_metrics": evidence.get("metrics", ""),
+            "recent_commits": evidence.get("commits", ""),
+            "k8s_pod_status": evidence.get("pods", ""),
+        }
+
     try:
         loop = asyncio.get_event_loop()
         if loop.is_running():

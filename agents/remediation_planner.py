@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from langchain_core.messages import SystemMessage, HumanMessage
 from graph.policy import enforce_policy
+from agents.llm_config import GROQ_MAX_RETRIES
 from graph.state import IncidentState
 from schemas.remediation import RemediationPlan, HITLRequest
 
@@ -28,6 +29,7 @@ def _get_llm():
     return ChatGroq(
         model="llama-3.3-70b-versatile",
         temperature=0,
+        max_retries=GROQ_MAX_RETRIES,  # backoff ante 429 / errores transitorios
         max_tokens=2048,
     ).with_structured_output(RemediationPlan)
 
