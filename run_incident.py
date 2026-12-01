@@ -6,6 +6,7 @@ Usage:
   python run_incident.py
 """
 import os
+import sys
 import warnings
 warnings.filterwarnings("ignore")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
@@ -14,7 +15,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from schemas.incident import IncidentAlert
-from graph.workflow import compile_graph
+from graph.workflow import compile_graph, is_waiting_for_approval, resume_with_decision
 
 
 def main():
@@ -47,6 +48,17 @@ def main():
         },
         config={"configurable": {"thread_id": alert.alert_id}},
     )
+
+    if is_waiting_for_approval(graph, alert.alert_id):
+        plan = result.get("remediation_plan")
+        pending = plan.requires_approval if plan else []
+        print(f"\n[HITL] Graph paused. Actions waiting for approval: {pending}")
+        approved = False
+        if sys.stdin.isatty():
+            approved = input("[HITL] Approve? [y/N] ").strip().lower() == "y"
+        else:
+            print("[HITL] No interactive terminal: rejecting (fail closed).")
+        result = resume_with_decision(graph, alert.alert_id, approved=approved, approver="cli")
 
     print("\n" + "=" * 60)
     print("RESULTS")

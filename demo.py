@@ -90,7 +90,7 @@ def seed_if_needed():
 def run_demo_incident():
     """Run the demo incident and return the result."""
     from schemas.incident import IncidentAlert
-    from graph.workflow import compile_graph
+    from graph.workflow import compile_graph, is_waiting_for_approval, resume_with_decision
 
     alert = IncidentAlert(
         alert_id="demo-001",
@@ -117,6 +117,13 @@ def run_demo_incident():
         },
         config={"configurable": {"thread_id": alert.alert_id}},
     )
+
+    # El grafo se pausa si hay acciones HIGH. En la demo se aprueba aquí para
+    # enseñar el flujo completo; en la API la decisión llega desde Slack.
+    if is_waiting_for_approval(graph, alert.alert_id):
+        info("Graph paused waiting for human approval (await_approval)")
+        info("[DEMO] approving from the script to show the full flow")
+        result_data = resume_with_decision(graph, alert.alert_id, approved=True, approver="demo-script")
 
     elapsed = time.time() - start
     return result_data, elapsed

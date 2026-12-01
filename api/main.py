@@ -3,11 +3,13 @@ api/main.py — FastAPI backend.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from datetime import datetime
 from typing import Any
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -16,8 +18,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Requ
 from fastapi.responses import JSONResponse
 
 from schemas.incident import IncidentAlert
-from graph.workflow import compile_graph
-from tools.slack_hitl import update_hitl_message
+from graph.workflow import compile_graph, is_waiting_for_approval, resume_with_decision
+from tools.slack_hitl import is_allowed_approver, update_hitl_message, verify_slack_signature
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -60,14 +62,19 @@ async def create_incident(alert: IncidentAlert):
         "started_at": datetime.utcnow(),
     }
 
-    import asyncio
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     try:
         result = await loop.run_in_executor(_executor, _run_graph, alert)
+        if is_waiting_for_approval(_graph, alert.alert_id):
+            status = "pending_hitl"  # grafo pausado en await_approval
+        elif result.get("resolved"):
+            status = "resolved"
+        else:
+            status = "triaged"  # triage decidió no escalar
         _incidents[alert.alert_id].update({
-            "status": "resolved" if result.get("resolved") else "pending_hitl",
+            "status": status,
             "result": result,
-            "finished_at": datetime.utcnow(),
+            "finished_at": datetime.utcnow() if status != "pending_hitl" else None,
         })
         return {
             "alert_id": alert.alert_id,
@@ -96,10 +103,41 @@ async def get_incident(alert_id: str):
     }
 
 
+async def _resume_incident(alert_id: str, approved: bool, approver: str | None) -> None:
+    """Reanuda el grafo pausado con la decisión humana, en un thread aparte."""
+    loop = asyncio.get_running_loop()
+    try:
+        result = await loop.run_in_executor(
+            _executor, resume_with_decision, _graph, alert_id, approved, approver
+        )
+        _incidents[alert_id].update({
+            "status": "resolved" if result.get("resolved") else "error",
+            "result": result,
+            "finished_at": datetime.utcnow(),
+        })
+    except Exception as e:
+        _incidents[alert_id].update({"status": "error", "error": str(e)})
+
+
 @app.post("/slack/actions")
 async def slack_actions(request: Request):
-    form = await request.form()
-    payload = json.loads(form.get("payload", "{}"))
+    body = await request.body()
+
+    # 1. La petición tiene que venir de Slack (firma HMAC con el signing secret).
+    signing_secret = os.getenv("SLACK_SIGNING_SECRET", "")
+    if signing_secret:
+        if not verify_slack_signature(
+            body,
+            request.headers.get("X-Slack-Request-Timestamp"),
+            request.headers.get("X-Slack-Signature"),
+            signing_secret,
+        ):
+            raise HTTPException(401, "Invalid Slack signature")
+    elif os.getenv("ENVIRONMENT", "development") == "production":
+        raise HTTPException(503, "SLACK_SIGNING_SECRET is required in production")
+
+    form = parse_qs(body.decode())
+    payload = json.loads(form.get("payload", ["{}"])[0])
 
     actions = payload.get("actions", [])
     if not actions:
@@ -108,20 +146,41 @@ async def slack_actions(request: Request):
     action = actions[0]
     value = action.get("value", "")
     parts = value.split("|")
-    if len(parts) != 2:
+    if len(parts) != 2 or parts[0] not in ("approve", "reject"):
         return JSONResponse({"ok": True})
 
     decision, alert_id = parts
     approved = decision == "approve"
 
-    if alert_id in _incidents:
-        _incidents[alert_id]["hitl_approved"] = approved
-        _incidents[alert_id]["status"] = "approved" if approved else "rejected"
+    # 2. Solo los aprobadores autorizados pueden decidir.
+    user_id = payload.get("user", {}).get("id")
+    if not is_allowed_approver(user_id):
+        raise HTTPException(403, "User is not allowed to approve remediation actions")
+
+    incident = _incidents.get(alert_id)
+    if incident is None and is_waiting_for_approval(_graph, alert_id):
+        # Reinicio de la API: el registro en memoria se perdió, pero el checkpoint
+        # (SQLite en producción) sigue pausado esperando la decisión.
+        incident = _incidents[alert_id] = {"status": "pending_hitl", "alert": None}
+    if incident is None:
+        return JSONResponse({"text": f"Unknown incident {alert_id}"})
+
+    # 3. Una sola decisión por incidente: un doble clic no reanuda el grafo dos veces.
+    if incident.get("hitl_decision") is not None:
+        return JSONResponse({"text": f"Decision already recorded: {incident['hitl_decision']}"})
+
+    incident["hitl_decision"] = decision
+    incident["hitl_approved"] = approved
+    incident["hitl_approver"] = user_id
+    incident["status"] = "approved" if approved else "rejected"
+
+    # 4. Si el grafo está pausado esperando, se reanuda con la decisión.
+    if is_waiting_for_approval(_graph, alert_id):
+        asyncio.create_task(_resume_incident(alert_id, approved, user_id))
 
     channel = payload.get("channel", {}).get("id", "")
     ts = payload.get("message", {}).get("ts", "")
     if channel and ts:
-        import asyncio
         asyncio.create_task(update_hitl_message(channel, ts, approved))
 
     action_text = "approved ✅" if approved else "rejected ❌"
@@ -131,7 +190,6 @@ async def slack_actions(request: Request):
 @app.websocket("/ws/{incident_id}")
 async def websocket_endpoint(websocket: WebSocket, incident_id: str):
     await websocket.accept()
-    import asyncio
     try:
         while True:
             if incident_id in _incidents:

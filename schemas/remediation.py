@@ -34,11 +34,21 @@ class RemediationPlan(BaseModel):
 
 
 class HITLRequest(BaseModel):
-    """Request enviado a Slack para aprobación humana."""
+    """
+    Request enviado a Slack para aprobación humana.
+    La aprobación cubre exactamente las acciones listadas: action + other_actions.
+    """
     alert_id: str
     action: RemediationAction
+    other_actions: list[RemediationAction] = Field(
+        default_factory=list, description="Resto de acciones HIGH incluidas en la misma aprobación"
+    )
     diagnosis_summary: str
     timeout_minutes: int = Field(default=10, description="Escalado automático si no hay respuesta")
     slack_channel: str
     requested_at: datetime = Field(default_factory=datetime.utcnow)
     approved: bool | None = Field(default=None, description="None=pendiente, True=aprobado, False=rechazado")
+
+    @property
+    def action_ids(self) -> list[str]:
+        return [self.action.action_id] + [a.action_id for a in self.other_actions]

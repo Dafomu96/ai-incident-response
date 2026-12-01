@@ -15,6 +15,9 @@ venv/
 # ChromaDB
 chroma_db/
 
+# Local SQLite state (checkpoints, action ledger)
+*.db
+
 # LangSmith / testing artifacts
 .langsmith/
 *.log
