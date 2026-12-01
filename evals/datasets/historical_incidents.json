@@ -28,6 +28,12 @@
         "recreate_index",
         "restart_service"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for payment-service (last 2h):\n  [T-43min] ERROR ConnectionPoolExhaustedException: max pool size 100 reached\n  [T-43min] ERROR Failed to acquire DB connection after 30s timeout\n  [T-40min] WARN  Retry attempt 3/3 for DB connection\n  [T-38min] ERROR java.sql.SQLException: Connection refused to postgres:5432\n  [T-35min] ERROR Circuit breaker OPEN for postgres-primary",
+      "metrics": "[MOCK] Prometheus metrics for payment-service:\n  error_rate: 0.127 req/s (spike started T-45min)\n  latency_p99: 2340ms (normal: 180ms)\n  db_pool_active: 100/100 (SATURATED)\n  cpu_usage: 94% | memory_usage: 87%",
+      "commits": "[MOCK] Recent commits for payment-service (last 4h):\n  [a3f1c2d] chore: bump postgres-driver from 14.1 to 14.3 — deploy-bot\n  [b91e4f7] feat: increase connection pool size to 150 — john.doe\n  NOTE: postgres-driver bump deployed 47min ago (coincides with incident start)",
+      "pods": "[FIXTURE] K8s pod status for payment-service:\n  payment-service-7d9f8b-xk2p9  Running  2 restarts  (readiness probe failed: timeout)\n  payment-service-7d9f8b-m3n7q  Running  1 restart\n  postgres-primary-0            Running  0 restarts"
     }
   },
   {
@@ -59,6 +65,12 @@
         "rollback_deploy",
         "increase_memory_limit"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for auth-service (last 2h):\n  [T-90min] INFO  JWT cache size: 45MB\n  [T-60min] INFO  JWT cache size: 312MB\n  [T-30min] WARN  JWT cache size: 891MB — approaching memory limit\n  [T-15min] ERROR OOMKilled: container exceeded memory limit 1024MB\n  [T-14min] INFO  Pod restarted — cache cleared\n  [T-10min] WARN  JWT cache growing again rapidly — no TTL configured",
+      "metrics": "[MOCK] Prometheus metrics for auth-service:\n  memory_usage: 95% and growing (normal: 45%)\n  pod_restarts: 5 in last 2h (OOMKilled)\n  jwt_cache_size_mb: 891MB (growing linearly, no TTL)\n  latency_p99: 340ms (normal: 80ms)",
+      "commits": "[MOCK] Recent commits for auth-service (last 4h):\n  [c82d1f9] feat: add JWT token caching for performance — jane.smith\n  [d71e4a2] refactor: remove cache TTL limit for tokens — jane.smith\n  NOTE: cache TTL removal deployed 2h ago — unbounded cache growth possible",
+      "pods": "[FIXTURE] K8s pod status for auth-service:\n  auth-service-5c4d9e-a8k2l  OOMKilled -> Running  4 restarts  (last: T-12min)\n  auth-service-5c4d9e-q7w3e  Running  memory 1.9Gi / limit 2Gi\n  redis-0                    Running  0 restarts"
     }
   },
   {
@@ -89,6 +101,12 @@
         "restart_service",
         "rollback_deploy"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for order-service (last 2h):\n  [T-55min] ERROR deadlock detected on relation orders_items — process 12345\n  [T-54min] ERROR deadlock detected on relation orders_items — process 12346\n  [T-50min] ERROR ERROR: could not serialize access due to concurrent update\n  [T-45min] ERROR All database connections in use — queue full\n  [T-40min] ERROR Service health check failed — not responding",
+      "metrics": "[MOCK] Prometheus metrics for order-service:\n  http_requests_total: 0 (service unresponsive)\n  db_active_transactions: 847 (normal: 12)\n  db_deadlocks_total: 234 in last hour\n  cpu_usage: 100% (db lock contention)",
+      "commits": "[MOCK] Recent commits for order-service (last 4h):\n  [e91b3c7] feat: add bulk order processing with nested transactions — dev-bot\n  [f82d1a4] fix: retry failed transactions without rollback — john.doe\n  NOTE: nested transaction logic deployed 1h ago — deadlock risk detected",
+      "pods": "[FIXTURE] K8s pod status for order-service:\n  order-service-8f2a1c-r4t5y  Running  0 restarts  (readiness probe failed: timeout)\n  order-service-8f2a1c-u6i7o  Running  0 restarts  (readiness probe failed: timeout)\n  postgres-primary-0          Running  0 restarts"
     }
   },
   {
@@ -120,6 +138,12 @@
         "switch_to_backup_provider",
         "alert_users"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for notification-service (last 2h):\n  [T-90min] INFO  Email sent via SendGrid: OK\n  [T-60min] ERROR SendGrid API returned 503 Service Unavailable\n  [T-59min] WARN  Retrying SendGrid request — attempt 2/3\n  [T-58min] ERROR SendGrid API returned 503 Service Unavailable — max retries exceeded\n  [T-45min] ERROR 5xx error rate rising: 23% of notification requests failing",
+      "metrics": "[MOCK] Prometheus metrics for notification-service:\n  http_5xx_rate: 23% (normal: <1%)\n  external_api_errors: 892 calls to SendGrid failing\n  queue_depth: 12847 pending notifications\n  cpu_usage: 12% (low — blocked on external API)",
+      "commits": "[MOCK] Recent commits for notification-service (last 4h):\n  [g71c2b8] No recent deploys in last 4h\n  NOTE: External email provider (SendGrid) reporting degraded service since 10:30",
+      "pods": "[FIXTURE] K8s pod status for notification-service:\n  notification-service-3b7e6d-p1o2i  Running  0 restarts\n  notification-worker-3b7e6d-l9k8j   Running  1 restart"
     }
   },
   {
@@ -151,6 +175,12 @@
         "clean_old_logs",
         "configure_logrotate"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for api-gateway (last 2h):\n  [T-72h]   INFO  Log rotation skipped — logrotate not configured\n  [T-24h]   WARN  Disk usage at 75%\n  [T-12h]   WARN  Disk usage at 85%\n  [T-2h]    ERROR Disk usage at 94% — access.log size: 48GB\n  [T-30min] ERROR No space left on device — cannot write logs",
+      "metrics": "[MOCK] Prometheus metrics for api-gateway:\n  disk_usage: 96% (normal: 45%)\n  disk_write_errors: 47 in last 30min\n  log_file_size_gb: 48.3GB (access.log)\n  http_requests: normal — no latency spike",
+      "commits": "[MOCK] Recent commits for api-gateway (last 4h):\n  [h62d3a9] No recent deploys in last 4h\n  NOTE: No code changes — infrastructure issue likely",
+      "pods": "[FIXTURE] K8s pod status for api-gateway:\n  api-gateway-6a5b4c-z1x2c  Running  0 restarts\n  api-gateway-6a5b4c-v3b4n  Evicted  (The node was low on resource: ephemeral-storage)\n  node ip-10-0-3-17         DiskPressure=True"
     }
   },
   {
@@ -182,6 +212,12 @@
         "add_eager_loading",
         "add_query_cache"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for inventory-service (last 2h):\n  [T-45min] WARN  Query duration: 1.2s for GET /products/listing\n  [T-40min] WARN  Query duration: 3.8s for GET /products/listing\n  [T-35min] ERROR Query duration: 8.5s for GET /products/listing — timeout approaching\n  [T-30min] ERROR SELECT N+1 detected: 847 queries for single listing request\n  [T-25min] ERROR Database connection pool exhausted by slow listing queries",
+      "metrics": "[MOCK] Prometheus metrics for inventory-service:\n  latency_p99: 8500ms (normal: 200ms)\n  db_queries_per_request: 847 (normal: 3)\n  db_pool_active: 98/100\n  error_rate: 0.18 req/s",
+      "commits": "[MOCK] Recent commits for inventory-service (last 4h):\n  [i53e4b1] feat: add product relationship loading in listing endpoint — dev-bot\n  [j44f5c2] perf: remove eager loading to reduce memory — jane.smith\n  NOTE: eager loading removed in last deploy — N+1 query risk on product relationships",
+      "pods": "[FIXTURE] K8s pod status for inventory-service:\n  inventory-service-9d8c7b-m5n6b  Running  0 restarts  CPU 85%\n  inventory-service-9d8c7b-q2w3e  Running  0 restarts  CPU 82%"
     }
   },
   {
@@ -213,6 +249,12 @@
         "restart_failed_node",
         "increase_replicas"
       ]
+    },
+    "evidence": {
+      "logs": "[MOCK] Loki logs for search-service (last 2h):\n  [T-35min] WARN  Elasticsearch cluster health: YELLOW\n  [T-30min] ERROR Elasticsearch node es-node-2 left cluster\n  [T-29min] ERROR Cluster health: RED — primary shards unassigned\n  [T-28min] ERROR Search requests failing: no primary shard available\n  [T-20min] ERROR All search endpoints returning 503",
+      "metrics": "[MOCK] Prometheus metrics for search-service:\n  elasticsearch_cluster_health: RED (was GREEN)\n  unassigned_shards: 12\n  search_requests_failing: 100%\n  es_node_count: 2/3 (es-node-2 offline)",
+      "commits": "[MOCK] Recent commits for search-service (last 4h):\n  [k35g6d3] No recent deploys in last 4h\n  NOTE: Elasticsearch node es-node-2 went offline 30min ago — cluster health RED",
+      "pods": "[FIXTURE] K8s pod status for search-service:\n  search-service-4e3d2c-a1s2d  Running   0 restarts\n  elasticsearch-master-0       Running   0 restarts\n  elasticsearch-data-1         Running   0 restarts\n  elasticsearch-data-2         NotReady  (node es-node-2 unreachable)"
     }
   },
   {
@@ -244,6 +286,12 @@
         "update_certificate",
         "restart_service"
       ]
+    },
+    "evidence": {
+      "logs": "[FIXTURE] Loki logs for payment-service (last 2h):\n  [T-58min] ERROR PaymentGatewayClient: javax.net.ssl.SSLHandshakeException: PKIX path validation failed: java.security.cert.CertificateExpiredException: NotAfter: 00:00:00 UTC\n  [T-58min] WARN  Retry 3/3 to api.payprovider.com:443 failed\n  [T-40min] ERROR Transaction tx-88412 failed: upstream TLS handshake error\n  [T-12min] ERROR PaymentGatewayClient: SSLHandshakeException (2,341 occurrences in 1h)",
+      "metrics": "[FIXTURE] Prometheus metrics for payment-service:\n  http_5xx_rate: 8% (normal: 0.3%)\n  outbound_requests_failed{target=\"api.payprovider.com\"}: 100% since T-58min\n  http_request_duration_seconds_p99: 0.21s (normal)\n  db_connections_in_use: 38/150 (normal)",
+      "commits": "[FIXTURE] Recent commits for payment-service (last 4h):\n  No recent deploys in last 4h",
+      "pods": "[FIXTURE] K8s pod status for payment-service:\n  payment-service-7d9f8b-xk2p9  Running  0 restarts\n  payment-service-7d9f8b-m3n7q  Running  0 restarts\n  postgres-primary-0            Running  0 restarts"
     }
   }
 ]

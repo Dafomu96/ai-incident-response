@@ -24,6 +24,7 @@ class IncidentState(TypedDict):
 
     # ── Input ──────────────────────────────────────────────────────────────────
     alert: IncidentAlert                          # Alerta raw de entrada
+    evidence: Optional[dict]                      # Evidencia fija por incidente (solo evals)
 
     # ── Agente 1: Monitor & Triage ─────────────────────────────────────────────
     incident_report: Optional[IncidentReport]     # Clasificación P1/P2/P3

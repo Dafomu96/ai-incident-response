@@ -296,6 +296,14 @@ Evaluation over **8 test incidents** written for this project, each with a known
 
 `evals/results_latest.json` holds whatever the last run evaluated; right now that is a single-incident run (`--incident hist-001`). `python -m evals.run_evals` regenerates it over all 8.
 
+**Harness fixes, not yet re-measured.** Reviewing the evaluation showed it was penalising the system for bugs in the harness itself:
+- Mock data was keyed by service, so hist-008 (expired SSL certificate on payment-service) received the connection-pool evidence of hist-001 and could not be diagnosed correctly by any model. Each incident now carries its own evidence (logs, metrics, commits, pod status) in the dataset.
+- Every incident received the same generic Kubernetes mock, which reported `postgres-primary-0 NotReady` and memory pressure, pushing all diagnoses towards the database. Pod status is now per incident.
+- Top-1/top-3 counted a diagnosis as correct only if it contained the literal keywords. Scoring now also accepts equivalent wording (`KEYWORD_SYNONYMS` in `evals/metrics.py`, whole words only), and the strict literal metric is still reported alongside it.
+- Groq calls now retry with backoff on rate limits (`GROQ_MAX_RETRIES`, default 6), so a 429 on the free tier doesn't drop an incident from the run.
+
+The table above predates these fixes. Note also that the evidence is synthetic and fairly explicit (alert descriptions and commit notes hint at the cause), so the 8 incidents work as a smoke test of the pipeline rather than a realistic benchmark.
+
 ---
 
 ## 7. Repository Structure
@@ -362,7 +370,7 @@ ai-incident-response/
 |   |-- ADR-004-hitl.md
 |   `-- ADR-005-evaluation.md
 |
-|-- tests/                      # 106 tests -- schemas, routing, tools, HITL, safeguards, API
+|-- tests/                      # 127 tests -- schemas, routing, tools, HITL, safeguards, eval harness, API
 |   |-- test_schemas.py
 |   |-- test_state.py
 |   |-- test_tools_mock.py
@@ -514,7 +522,7 @@ python -m evals.run_evals
 ### Tests
 
 ```bash
-pytest tests/ -v           # 106 tests
+pytest tests/ -v           # 127 tests
 pytest tests/ --cov=.      # with coverage
 ```
 
@@ -581,6 +589,14 @@ The graph stays paused until the decision arrives. `/slack/actions` verifies the
 - [x] Slack signature verification and approver allowlist
 - [x] 106 tests passing
 
+### Week 6 -- Evaluation harness fixes [DONE]
+- [x] Per-incident evidence in the eval dataset (no more shared service mocks)
+- [x] Per-incident pod status instead of one generic Kubernetes mock
+- [x] Scoring that accepts equivalent wording, with the strict metric kept alongside
+- [x] Groq retries with backoff on rate limits
+- [x] 127 tests passing
+- [ ] Re-run the 8 incidents with the fixed harness
+
 ### Week 4 -- Frontend + Documentation [DONE]
 - [x] React + Vite dashboard with live pipeline log
 - [x] HITL queue with Approve/Reject from dashboard
@@ -592,7 +608,7 @@ The graph stays paused until the decision arrives. `/slack/actions` verifies the
 
 ## Project Summary
 
-**For recruiters:** AI-powered incident response system that automates the diagnosis and remediation of production infrastructure outages. 5 specialized AI agents work together to detect, investigate, diagnose, remediate, and document incidents automatically (remediation execution is simulated). High-risk actions pause the pipeline until a human approves them via a Slack bot, and a policy in code blocks destructive commands. Produces a first diagnosis in about 7 seconds. On 8 test incidents the correct root cause is the top hypothesis in 3 and among the top 3 in 5. Personal project with 106 automated tests; runs with Docker.
+**For recruiters:** AI-powered incident response system that automates the diagnosis and remediation of production infrastructure outages. 5 specialized AI agents work together to detect, investigate, diagnose, remediate, and document incidents automatically (remediation execution is simulated). High-risk actions pause the pipeline until a human approves them via a Slack bot, and a policy in code blocks destructive commands. Produces a first diagnosis in about 7 seconds. On 8 test incidents the correct root cause is the top hypothesis in 3 and among the top 3 in 5. Personal project with 127 automated tests; runs with Docker.
 
 **For technical interviewers:** 5 LangGraph agents with cyclic state and conditional edges -- the Diagnostic Reasoner loops back to the Data Collector when confidence is low. RAG over runbooks with Contextual Retrieval (Anthropic's technique; the gain is not measured here). Pydantic v2 structured outputs, LangSmith tracing, Slack HITL with a real `interrupt()` pause, a deterministic risk policy and an idempotency ledger. Top-3 diagnostic accuracy of 62% (5 of 8 test incidents) with Groq; Claude Sonnet is the next model to test.
 

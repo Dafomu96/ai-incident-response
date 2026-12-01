@@ -8,6 +8,7 @@ Modelo producción: Claude Sonnet (razonamiento más profundo, structured output
 from __future__ import annotations
 
 from langchain_core.messages import SystemMessage, HumanMessage
+from agents.llm_config import GROQ_MAX_RETRIES
 from graph.state import IncidentState
 from schemas.diagnosis import DiagnosisResult
 from rag.retriever import retrieve_runbooks
@@ -34,6 +35,7 @@ def _get_llm():
     return ChatGroq(
         model="llama-3.3-70b-versatile",
         temperature=0,
+        max_retries=GROQ_MAX_RETRIES,  # backoff ante 429 / errores transitorios
         max_tokens=2048,
     ).with_structured_output(DiagnosisResult)
 

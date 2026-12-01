@@ -7,6 +7,7 @@ Modelo producción: Claude Sonnet
 from __future__ import annotations
 
 from langchain_core.messages import SystemMessage, HumanMessage
+from agents.llm_config import GROQ_MAX_RETRIES
 from graph.state import IncidentState
 from schemas.postmortem import PostmortemDraft
 from rag.ingestion import ingest_postmortem
@@ -31,6 +32,7 @@ def _get_llm():
     return ChatGroq(
         model="llama-3.3-70b-versatile",
         temperature=0,
+        max_retries=GROQ_MAX_RETRIES,  # backoff ante 429 / errores transitorios
         max_tokens=3000,
     ).with_structured_output(PostmortemDraft)
 
