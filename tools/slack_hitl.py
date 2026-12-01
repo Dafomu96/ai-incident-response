@@ -9,13 +9,54 @@ Flujo:
 """
 from __future__ import annotations
 
-import asyncio
+import hashlib
+import hmac
 import os
+import time
+
 import httpx
 from schemas.remediation import HITLRequest
 
 SLACK_BOT_TOKEN = os.getenv("SLACK_BOT_TOKEN", "")
 SLACK_API = "https://slack.com/api"
+SIGNATURE_MAX_AGE_SECONDS = 300
+
+
+def verify_slack_signature(
+    body: bytes,
+    timestamp: str | None,
+    signature: str | None,
+    signing_secret: str,
+    now: float | None = None,
+) -> bool:
+    """
+    Verifica que la petición viene de Slack (X-Slack-Signature, HMAC-SHA256).
+    Rechaza peticiones de más de 5 minutos para evitar replays.
+    """
+    if not (timestamp and signature and signing_secret):
+        return False
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    current = time.time() if now is None else now
+    if abs(current - ts) > SIGNATURE_MAX_AGE_SECONDS:
+        return False
+    base = f"v0:{timestamp}:".encode() + body
+    expected = "v0=" + hmac.new(signing_secret.encode(), base, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)
+
+
+def is_allowed_approver(user_id: str | None, allowed_ids: str | None = None) -> bool:
+    """
+    Solo los usuarios de SLACK_APPROVER_IDS (separados por comas) pueden decidir.
+    Si la variable no está definida, cualquier usuario del canal puede decidir.
+    """
+    raw = os.getenv("SLACK_APPROVER_IDS", "") if allowed_ids is None else allowed_ids
+    allowed = {u.strip() for u in raw.split(",") if u.strip()}
+    if not allowed:
+        return True
+    return user_id in allowed
 
 
 def _headers() -> dict:
@@ -116,11 +157,25 @@ def _build_hitl_blocks(request: HITLRequest) -> list:
                 "text": f"*Command to execute:*\n```{request.action.command}```",
             },
         },
+        *(
+            [
+                {
+                    "type": "section",
+                    "text": {
+                        "type": "mrkdwn",
+                        "text": "*Also covered by this approval:*\n"
+                        + "\n".join(f"```{a.command}```" for a in request.other_actions),
+                    },
+                }
+            ]
+            if request.other_actions
+            else []
+        ),
         {
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": f":alarm_clock: Auto-escalation in *{request.timeout_minutes} minutes* if no response.",
+                "text": f":alarm_clock: Auto-escalation in *{request.timeout_minutes} minutes* if no response. Nothing runs without an explicit approval.",
             },
         },
         {

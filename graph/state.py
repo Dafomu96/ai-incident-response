@@ -39,9 +39,15 @@ class IncidentState(TypedDict):
     diagnosis_attempts: int                       # Contador para evitar loops infinitos
 
     # ── Agente 4: Remediation Planner ─────────────────────────────────────────
-    remediation_plan: Optional[RemediationPlan]
+    remediation_plan: Optional[RemediationPlan]   # Riesgo ya reforzado por graph/policy.py
+    blocked_actions: list[str]                    # action_ids bloqueados por la política
     hitl_request: Optional[HITLRequest]           # Pendiente de aprobación humana
     hitl_approved: Optional[bool]                 # None=pendiente
+    hitl_approver: Optional[str]                  # Usuario de Slack que decidió
+
+    # ── Ejecución (simulada) ───────────────────────────────────────────────────
+    executed_actions: list[str]                   # action_ids ejecutados
+    skipped_actions: list[str]                    # "action_id: motivo"
 
     # ── Agente 5: Postmortem Writer ────────────────────────────────────────────
     postmortem: Optional[PostmortemDraft]

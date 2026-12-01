@@ -89,7 +89,13 @@ Prometheus/PagerDuty Alert
 
 ### LangGraph graph properties
 
-**Persistent state.** `IncidentState` (typed TypedDict) is persisted at each node via checkpointing. If the system crashes mid-incident, it resumes exactly where it left off.
+**Persistent state.** `IncidentState` (typed TypedDict) is persisted at each node via checkpointing: `MemorySaver` in development, `SqliteSaver` on disk with `ENVIRONMENT=production`. With the SQLite checkpointer, an incident paused waiting for approval survives a restart and resumes from the same step.
+
+**Remediation safeguards (enforced in code).** Execution is simulated: the execution node logs each command instead of calling the cluster. Everything around it is real:
+- **Risk policy** (`graph/policy.py`): the LLM proposes LOW/HIGH labels, but a deterministic allowlist decides. Only a short list of reversible commands can run without approval, anything unknown is HIGH, destructive commands are BLOCKED and never run. The LLM can make an action stricter, never looser.
+- **Real approval pause**: HIGH actions send a Slack request (`hitl_node`) and the graph stops in `await_approval` with LangGraph `interrupt()`. It resumes only with `Command(resume=...)` carrying a human decision, and fails closed: no decision, no execution. Sending and waiting are separate nodes, so resuming never re-sends the Slack message.
+- **No duplicate actions** (`graph/action_ledger.py`): each action is claimed in a SQLite ledger keyed by `(alert_id, action_id)` before it runs. A retry or checkpoint replay finds the claim and skips it; an action interrupted mid-execution is flagged for a manual check instead of being re-run.
+- **Slack callback**: request signature verified (`SLACK_SIGNING_SECRET`, mandatory in production), approver allowlist (`SLACK_APPROVER_IDS`), and one decision per incident, so a double click can't resume the graph twice.
 
 **Native cyclic loop.** If the Diagnostic Reasoner determines it needs more data (`requires_more_data=True`), the graph automatically returns to the Data Collector with an expanded time window. Maximum 2 retries to prevent infinite loops.
 
@@ -143,11 +149,12 @@ Prometheus/PagerDuty Alert
 
 **Model:** Groq Llama 3.3 70B. Claude Sonnet is the planned upgrade (not tested yet).
 
-**Permission matrix:**
-- **LOW (auto-executable):** restart pod, clear cache, reload config, scale replicas
-- **HIGH (requires approval):** rollback deployment, delete data, modify firewall
+**Permission matrix (enforced by `graph/policy.py`, not by the LLM):**
+- **LOW (auto-executable):** `kubectl rollout restart deployment/...`, `kubectl scale deployment/... --replicas=1..10`
+- **HIGH (requires approval):** rollback and any command not on the LOW allowlist
+- **BLOCKED (never executed):** deleting namespaces/PVCs/deployments/secrets, `DROP`/`TRUNCATE`, `rm -rf`, `FLUSHALL`
 
-**Output:** `RemediationPlan` with classified actions + `HITLRequest` for high-risk actions.
+**Output:** `RemediationPlan` with the policy applied + one `HITLRequest` covering every HIGH action.
 
 ---
 
@@ -255,7 +262,7 @@ All implemented with **Pydantic v2** -- strict validation, native JSON Schema, r
 
 **Reasons:** Severity describes incident impact. Action risk describes remediation impact. They are orthogonal dimensions. A reversible action (restart pod) is safe to auto-execute even in a P1. A destructive action (rollback deployment) requires human approval even in a P2.
 
-**Trade-off:** Agent 4's LOW/HIGH classification may be wrong in edge cases. The immutable audit log of all decisions allows identifying and correcting these cases.
+**Trade-off:** Agent 4's LOW/HIGH classification may be wrong in edge cases. That's why the label is not trusted: `graph/policy.py` re-classifies every command against an allowlist in code, so a mislabelled action can only end up stricter. The cost is that new safe commands must be added to the allowlist explicitly.
 
 ---
 
@@ -304,7 +311,9 @@ ai-incident-response/
 |
 |-- graph/                      # LangGraph orchestration
 |   |-- state.py                # IncidentState -- typed TypedDict
-|   |-- workflow.py             # StateGraph + conditional edges
+|   |-- workflow.py             # StateGraph + conditional edges + approval pause
+|   |-- policy.py               # Deterministic risk policy (LOW / HIGH / BLOCKED)
+|   |-- action_ledger.py        # Idempotency ledger: no action runs twice
 |   `-- checkpointer.py         # MemorySaver (dev) / SqliteSaver (prod)
 |
 |-- tools/                      # Tool-calling to external APIs
@@ -353,7 +362,7 @@ ai-incident-response/
 |   |-- ADR-004-hitl.md
 |   `-- ADR-005-evaluation.md
 |
-|-- tests/                      # 71 tests -- schemas, routing, tools, HITL, API, integration
+|-- tests/                      # 106 tests -- schemas, routing, tools, HITL, safeguards, API
 |   |-- test_schemas.py
 |   |-- test_state.py
 |   |-- test_tools_mock.py
@@ -411,6 +420,8 @@ LANGCHAIN_ENDPOINT=https://eu.api.smith.langchain.com
 LANGCHAIN_PROJECT=ai-incident-response
 SLACK_BOT_TOKEN=xoxb-...          # Optional -- real HITL
 SLACK_HITL_CHANNEL=#incident-approvals
+SLACK_SIGNING_SECRET=...          # Verifies /slack/actions (required in production)
+SLACK_APPROVER_IDS=U012AB,U034CD  # Optional -- who can approve (empty = anyone in the channel)
 ```
 
 > All external tools (Prometheus, Loki, GitHub, K8s) have automatic service-specific mocks when URL/token is not configured. The system runs end-to-end with only `GROQ_API_KEY`.
@@ -503,7 +514,7 @@ python -m evals.run_evals
 ### Tests
 
 ```bash
-pytest tests/ -v           # 71 tests
+pytest tests/ -v           # 106 tests
 pytest tests/ --cov=.      # with coverage
 ```
 
@@ -532,6 +543,9 @@ When Agent 4 generates a HIGH risk action, the bot sends to `#incident-approvals
 - Exact command to execute
 - **Approve** / **Reject** buttons
 - Auto-escalation after 10 minutes with no response
+- If several actions are HIGH, all of them are listed: the approval covers exactly those actions
+
+The graph stays paused until the decision arrives. `/slack/actions` verifies the Slack signature, checks the approver against `SLACK_APPROVER_IDS`, records one decision per incident and resumes the graph in the background.
 
 ---
 
@@ -559,6 +573,14 @@ When Agent 4 generates a HIGH risk action, the bot sends to `#incident-approvals
 - [x] GitHub Actions CI/CD
 - [x] Docker working end-to-end
 
+### Week 5 -- Enforced safeguards [DONE]
+- [x] Real approval pause with LangGraph `interrupt()`, resumed from the Slack callback
+- [x] Deterministic risk policy in code (LOW / HIGH / BLOCKED)
+- [x] Idempotency ledger so retries and checkpoint replays never repeat an action
+- [x] SQLite checkpointer wired in for production
+- [x] Slack signature verification and approver allowlist
+- [x] 106 tests passing
+
 ### Week 4 -- Frontend + Documentation [DONE]
 - [x] React + Vite dashboard with live pipeline log
 - [x] HITL queue with Approve/Reject from dashboard
@@ -570,9 +592,9 @@ When Agent 4 generates a HIGH risk action, the bot sends to `#incident-approvals
 
 ## Project Summary
 
-**For recruiters:** AI-powered incident response system that automates the diagnosis and remediation of production infrastructure outages. 5 specialized AI agents work together to detect, investigate, diagnose, remediate, and document incidents automatically. High-risk actions require human approval via a Slack bot before execution. Produces a first diagnosis in about 7 seconds. On 8 test incidents the correct root cause is the top hypothesis in 3 and among the top 3 in 5. Personal project with 71 automated tests; runs with Docker.
+**For recruiters:** AI-powered incident response system that automates the diagnosis and remediation of production infrastructure outages. 5 specialized AI agents work together to detect, investigate, diagnose, remediate, and document incidents automatically (remediation execution is simulated). High-risk actions pause the pipeline until a human approves them via a Slack bot, and a policy in code blocks destructive commands. Produces a first diagnosis in about 7 seconds. On 8 test incidents the correct root cause is the top hypothesis in 3 and among the top 3 in 5. Personal project with 106 automated tests; runs with Docker.
 
-**For technical interviewers:** 5 LangGraph agents with cyclic state and conditional edges -- the Diagnostic Reasoner loops back to the Data Collector when confidence is low. RAG over runbooks with Contextual Retrieval (Anthropic's technique; the gain is not measured here). Pydantic v2 structured outputs, LangSmith tracing, Slack HITL with Approve/Reject buttons. Top-3 diagnostic accuracy of 62% (5 of 8 test incidents) with Groq; Claude Sonnet is the next model to test.
+**For technical interviewers:** 5 LangGraph agents with cyclic state and conditional edges -- the Diagnostic Reasoner loops back to the Data Collector when confidence is low. RAG over runbooks with Contextual Retrieval (Anthropic's technique; the gain is not measured here). Pydantic v2 structured outputs, LangSmith tracing, Slack HITL with a real `interrupt()` pause, a deterministic risk policy and an idempotency ledger. Top-3 diagnostic accuracy of 62% (5 of 8 test incidents) with Groq; Claude Sonnet is the next model to test.
 
 ---
 

@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from schemas.incident import IncidentAlert
-from graph.workflow import compile_graph
+from graph.workflow import compile_graph, is_waiting_for_approval, resume_with_decision
 from evals.metrics import compute_metrics, aggregate_metrics
 
 DATASET_PATH = Path(__file__).parent / "datasets" / "historical_incidents.json"
@@ -56,6 +56,10 @@ def run_single_eval(graph, incident_data: dict, verbose: bool = True) -> dict:
             },
             config={"configurable": {"thread_id": f"eval-{alert.alert_id}"}},
         )
+        # Las evals miden diagnóstico y plan: si el grafo se pausa para aprobación,
+        # se aprueba aquí para recorrer el flujo completo (la ejecución es simulada).
+        if is_waiting_for_approval(graph, f"eval-{alert.alert_id}"):
+            result = resume_with_decision(graph, f"eval-{alert.alert_id}", approved=True, approver="eval-harness")
         elapsed = time.time() - start
         metrics = compute_metrics(result, incident_data)
         metrics["elapsed_seconds"] = round(elapsed, 2)

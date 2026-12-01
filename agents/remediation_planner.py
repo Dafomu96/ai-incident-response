@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from langchain_core.messages import SystemMessage, HumanMessage
+from graph.policy import enforce_policy
 from graph.state import IncidentState
 from schemas.remediation import RemediationPlan, HITLRequest
 
@@ -51,15 +52,18 @@ def remediation_planner_node(state: IncidentState) -> dict:
     ])
     plan.alert_id = alert.alert_id
 
-    hitl_request = None
-    if plan.requires_approval:
-        high_risk_actions = [a for a in plan.actions if a.action_id in plan.requires_approval]
-        if high_risk_actions:
-            hitl_request = HITLRequest(
-                alert_id=alert.alert_id,
-                action=high_risk_actions[0],
-                diagnosis_summary=f"{diagnosis.top_hypothesis.hypothesis} (confianza: {diagnosis.overall_confidence:.0%})",
-                slack_channel=os.getenv("SLACK_HITL_CHANNEL", "#incident-approvals"),
-            )
+    # El LLM propone; la política en código decide qué es LOW, HIGH o BLOCKED.
+    plan, blocked = enforce_policy(plan)
 
-    return {"remediation_plan": plan, "hitl_request": hitl_request}
+    hitl_request = None
+    high_risk_actions = [a for a in plan.actions if a.action_id in plan.requires_approval]
+    if high_risk_actions:
+        hitl_request = HITLRequest(
+            alert_id=alert.alert_id,
+            action=high_risk_actions[0],
+            other_actions=high_risk_actions[1:],
+            diagnosis_summary=f"{diagnosis.top_hypothesis.hypothesis} (confianza: {diagnosis.overall_confidence:.0%})",
+            slack_channel=os.getenv("SLACK_HITL_CHANNEL", "#incident-approvals"),
+        )
+
+    return {"remediation_plan": plan, "blocked_actions": blocked, "hitl_request": hitl_request}

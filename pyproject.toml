@@ -10,7 +10,8 @@ requires-python = ">=3.11"
 
 dependencies = [
     # Orchestration
-    "langgraph>=0.2.0",
+    "langgraph>=0.2.57",          # interrupt() / Command(resume=...)
+    "langgraph-checkpoint-sqlite>=2.0.0",
     "langchain>=0.3.0",
     "langchain-core>=0.3.0",
     "langchain-anthropic>=0.2.0",
